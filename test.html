@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Layer doctor tests</title>
+<style>body { font: 16px/1.5 system-ui, sans-serif; margin: 24px; } iframe { position: absolute; left: 0; top: 0; width: 400px; height: 300px; border: 0; opacity: 0; } .bad { color: #b00020; font-weight: 700; }</style>
+<h1 id="sum">Running</h1>
+<ol id="out"></ol>
+<script src="layer-doctor.js"></script>
+<script>
+const BOX = "position:absolute;left:0;top:0;width:100px;height:100px;";
+const page = (wrap, menu, banner, wrapBanner = "") => `<div class="head" style="${wrap}"><div id="a" style="${BOX}${menu}"></div></div><div class="sec" style="${wrapBanner}"><div id="b" style="${BOX}${banner}"></div></div>`;
+// name, page HTML, expected problem and element. The suggested CSS must then really bring #a to the front.
+const CASES = [
+  ["already on top", page("", "z-index:2", "z-index:1"), ""],
+  ["same level, later one wins", page("", "", ""), "lower #a"],
+  ["a lower number", page("", "z-index:1", "z-index:5"), "lower #a"],
+  ["z-index without a position", `<div id="a" style="z-index:9;width:100px;height:100px"></div><div id="b" style="${BOX}"></div>`, "static #a"],
+  ["trapped by opacity", page("opacity:.99", "z-index:9999", "z-index:1"), "trapped .head"],
+  ["trapped by transform", page("transform:translateX(0)", "z-index:9999", "z-index:1"), "trapped .head"],
+  ["trapped by filter", page("filter:blur(0)", "z-index:9999", "z-index:1"), "trapped .head"],
+  ["trapped by will-change", page("will-change:transform", "z-index:9999", "z-index:1"), "trapped .head"],
+  ["trapped by isolation", page("isolation:isolate", "z-index:9999", ""), "trapped .head"],
+  ["trapped by a low z-index", page("position:relative;z-index:1", "z-index:9999", "z-index:2"), "trapped .head"],
+  ["trapped by a sticky header", page("position:sticky;top:0", "z-index:9999", ""), "trapped .head"],
+  ["a flex item with z-index", `<div style="display:flex"><div class="head" style="z-index:1"><div id="a" style="${BOX}z-index:99"></div></div></div><div id="b" style="${BOX}z-index:2"></div>`, "trapped .head"],
+  ["a position without z-index does not trap", page("position:relative", "z-index:3", "z-index:2"), ""],
+  ["the banner is the trapped one", page("", "z-index:2", "z-index:9999", "opacity:.9"), ""],
+  ["negative z-index", page("", "z-index:-1", "z-index:0"), "lower #a"],
+  ["behind normal content", `<div id="a" style="${BOX}z-index:-1"></div><p id="b" style="width:100px;height:100px;margin:0;background:#eee"></p>`, "lower #a"],
+  ["an open dialog", `<div id="a" style="${BOX}z-index:9999"></div><dialog id="b" style="margin:0;left:0;top:0;width:100px;height:100px"></dialog>`, "top-layer #b", "stuck"],
+  ["cut off, not covered", `<div class="head" style="position:relative;height:30px;width:100px;overflow:hidden"><div id="a" style="${BOX}z-index:5"></div></div><div id="b" style="width:100px;height:70px;background:#eee"></div>`, "cut .head"]
+];
+(async () => {
+  let bad = 0;
+  for (const [title, html, want, stuck] of CASES) {
+    const f = document.createElement("iframe");
+    f.srcdoc = `<!DOCTYPE html><html><body style="margin:0">${html}`;
+    await new Promise((r) => { f.onload = r; document.body.append(f); });
+    const doc = f.contentDocument, a = doc.getElementById("a"), b = doc.getElementById("b");
+    if (b.showModal) b.showModal();
+    const front = () => {                        // the browser's own answer, in the middle of the overlap
+      const r = a.getBoundingClientRect(), s = b.getBoundingClientRect();
+      return doc.elementFromPoint((Math.max(r.left, s.left) + Math.min(r.right, s.right)) / 2, (Math.max(r.top, s.top) + Math.min(r.bottom, s.bottom)) / 2) === a;
+    };
+    const before = front(), { problems } = layerDoctor.compare(a, b);
+    const got = problems.map((x) => `${x.id} ${x.name}`).join();
+    if (!stuck) problems.forEach((x) => (x.element.style.cssText += ";" + x.fix));
+    const good = got === want && before === !want && (stuck || front());
+    if (!good) bad++;
+    document.getElementById("out").insertAdjacentHTML("beforeend", `<li class="${good ? "" : "bad"}">${title}${good ? "" : ` (got "${got}", in front before: ${before}, after the fix: ${front()})`}</li>`);
+    f.remove();
+  }
+  document.getElementById("sum").textContent = bad ? `${bad} of ${CASES.length} failed` : `All ${CASES.length} tests pass`;
+})();
+</script>
